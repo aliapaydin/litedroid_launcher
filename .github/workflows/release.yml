@@ -1,0 +1,91 @@
+# Release: yeni sürümü GitHub'ın sunucusunda derleyip Releases'e yükler (tools/release.sh'in bulut hali).
+# Çalıştırma: GitHub → Actions → Release → Run workflow (main dalında).
+# Gerekenler (bir kez): LITEDROID_KEYSTORE_B64 secret'ı = Mac'teki ~/.android/debug.keystore'un base64 hali
+#   base64 -i ~/.android/debug.keystore | gh secret set LITEDROID_KEYSTORE_B64 -R aliapaydin/litedroid_launcher
+name: Release
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    if: github.ref == 'refs/heads/main'
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Sürüm
+        id: ver
+        run: |
+          VERSION=$(grep -m1 'versionName' app/build.gradle.kts | sed -E 's/.*"(.*)".*/\1/')
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+          echo "Sürüm: v$VERSION"
+          if gh release view "v$VERSION" >/dev/null 2>&1; then
+            echo "::error::v$VERSION zaten yayınlanmış. Önce versionName ve versionCode'u artır."
+            exit 1
+          fi
+
+      - name: Sürüm notları
+        run: python3 tools/release_notes.py "${{ steps.ver.outputs.version }}" > "$RUNNER_TEMP/notes.md" && cat "$RUNNER_TEMP/notes.md"
+
+      - name: İmza anahtarı
+        env:
+          KS_B64: ${{ secrets.LITEDROID_KEYSTORE_B64 }}
+        run: |
+          if [ -z "$KS_B64" ]; then
+            echo "::error::LITEDROID_KEYSTORE_B64 secret'ı yok. Mac'te: base64 -i ~/.android/debug.keystore | gh secret set LITEDROID_KEYSTORE_B64 -R ${{ github.repository }}"
+            exit 1
+          fi
+          echo "$KS_B64" | base64 -d > "$RUNNER_TEMP/litedroid.keystore"
+          echo "LITEDROID_KEYSTORE=$RUNNER_TEMP/litedroid.keystore" >> "$GITHUB_ENV"
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+          cache: gradle
+
+      - name: Derle
+        run: |
+          chmod +x gradlew
+          ./gradlew assembleRelease --no-daemon
+          cp app/build/outputs/apk/release/app-release.apk "$RUNNER_TEMP/LiteDroid-${{ steps.ver.outputs.version }}.apk"
+
+      # TV'ler yalnızca aynı anahtarla imzalanmış güncellemeyi kurar: yeni APK'nın imzası
+      # yayındaki son sürümünkiyle aynı değilse yayınlanmaz
+      - name: İmzayı yayındaki sürümle karşılaştır
+        run: |
+          APKSIGNER=$(ls -d "$ANDROID_HOME"/build-tools/*/ | sort -V | tail -1)apksigner
+          cert() { "$APKSIGNER" verify --print-certs "$1" | grep -m1 "SHA-256 digest" | awk '{print $NF}'; }
+          NEW=$(cert "$RUNNER_TEMP/LiteDroid-${{ steps.ver.outputs.version }}.apk")
+          echo "Yeni APK: $NEW"
+          mkdir -p "$RUNNER_TEMP/prev"
+          if gh release download --pattern '*.apk' --dir "$RUNNER_TEMP/prev" 2>/dev/null; then
+            OLD=$(cert "$(ls "$RUNNER_TEMP"/prev/*.apk | head -1)")
+            echo "Yayındaki: $OLD"
+            if [ "$NEW" != "$OLD" ]; then
+              echo "::error::İmza yayındaki sürümle aynı değil; TV'ler bu güncellemeyi kuramaz. Secret'taki anahtarı kontrol et."
+              exit 1
+            fi
+          else
+            echo "Yayında önceki sürüm yok, karşılaştırma atlandı."
+          fi
+
+      - name: Yayınla
+        run: |
+          gh release create "v${{ steps.ver.outputs.version }}" "$RUNNER_TEMP/LiteDroid-${{ steps.ver.outputs.version }}.apk" \
+            --title "LiteDroid ${{ steps.ver.outputs.version }}" --notes-file "$RUNNER_TEMP/notes.md" --target "$GITHUB_SHA"
+          echo "Yayınlandı: v${{ steps.ver.outputs.version }}. TV'ler yarım saat içinde görür."
+
+      - name: Anahtarı sil
+        if: always()
+        run: rm -f "$RUNNER_TEMP/litedroid.keystore"
