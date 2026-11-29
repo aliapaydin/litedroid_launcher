@@ -1,5 +1,19 @@
 # Changelog
 
+## 3.2.0
+Smoothness and ease-of-use release.
+- **App visuals cache** (`AppRepository`): apps are kept in memory and on disk (`cache/app_visuals`: icon/banner PNG + label/category JSON) keyed by package `lastUpdateTime` + locale. Cold start no longer renders every app's icon and banner from its resources; unchanged apps return the same objects, so the home screen doesn't recompose.
+- **Incremental package updates**: the package broadcast passes the changed package; only that app is re-read. Bursts are coalesced (600 ms), cancelled loads keep their pending set, and full refreshes (start, profile switch) always republish.
+- **Baseline profile** (`src/main/baseline-prof.txt`) for the app's own code.
+- **Fewer redundant reloads**: `refreshContent` collapses duplicate calls within 3 s (package broadcast + resume); explicit refreshes (permission granted, profile switch) force.
+- **Launch feedback**: pressing an app shows an "Opening X…" pill until LiteDroid pauses (max 8 s); a second press on the same app within 4 s is ignored.
+- **Focus after returning**: if nothing has focus when LiteDroid resumes, focus goes back to the last tile (Casual and Modern).
+- **Back**: Wi-Fi QR, phone send and About opened from the quick panel return to the panel (Back key and close buttons).
+- **Long-press tip**: shown up to 3 times (8 s) until the long-press menu is used; not on kid profiles.
+- **Text size** setting (Normal / Large 1.12× / Extra large 1.25×, per profile), applied through `LocalDensity.fontScale`.
+- **Diagnostics** (`tools/Diagnostics`): uncaught exceptions are logged to `files/crashlog.json`; on Android 11+ the system's exit reasons (ANR, crash, low-memory kill) are merged in. Shown in About ("Recent issues", replacing the feature chips) and in the phone panel.
+- **Settings backup** (`tools/Backup`): phone panel can download all `litedroid*` shared preferences as JSON and restore them (adult PIN guarded; excludes phone pairings, PIN lockout, update/weather caches). Restore restarts the process. Request body limit raised to 2 MB for `/api/restore` only.
+
 ## 3.1.0
 - **Arrow codes.** `Profile.pinKind` (`DIGITS` / `ARROWS`, stored as `pk`). An arrow code is 4 D-pad presses stored as `U/D/L/R` and hashed like a PIN, so it never collides with a digit PIN. `PinDialog(kind = ARROWS)`: each first key-down of a direction fills a slot (holding doesn't repeat), OK undoes the last step, nothing shows which direction was pressed; the 4th press checks immediately. Manage profiles → profile → *Entry method* switches kinds by setting a new code; existing PINs are untouched.
 - **Lockout.** `PinGuard`: 10 wrong entries in a row on the same gate (a profile, or `adults` for the adult check) lock it for 30 minutes, persisted across restarts; a correct entry resets the count. The last 5 tries are announced. Setting a new PIN is not guarded.

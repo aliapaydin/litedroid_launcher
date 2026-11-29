@@ -13,6 +13,18 @@ object Changelog {
     val releases: List<Release>
         get() = listOf(
             Release(
+                "3.2.0",
+                tx("Daha akıcı ve rahat", "Smoother and easier"),
+                listOf(
+                    tx("⚡ Uygulama görselleri artık önbellekte: ana ekran daha hızlı açılır, bir uygulama güncellenince yalnızca o yenilenir (eskiden hepsi baştan çiziliyordu).", "⚡ App art is now cached: the home screen opens faster, and an app update refreshes only that app (it used to redraw them all)."),
+                    tx("🚀 Bir uygulamaya basınca altta \"açılıyor\" görünür; açılırken tekrar basmak uygulamayı ikinci kez başlatmaz.", "🚀 Opening an app now shows \"opening\" at the bottom; pressing again while it opens is ignored."),
+                    tx("🎯 Uygulamadan dönünce odak, iki düzende de en son kaldığın karoya döner. Hızlı panelden açılan Wi-Fi, telefon ve Hakkında ekranlarından Geri panele döner.", "🎯 Coming back from an app puts focus back on the tile you left, in both layouts. Back from Wi-Fi, phone and About opened from the quick panel returns to the panel."),
+                    tx("🔠 Yazı boyutu: Ayarlar → Görünüm'den Büyük ya da Çok büyük seçilebilir.", "🔠 Text size: choose Large or Extra large in Settings → Appearance."),
+                    tx("🩺 Hakkında'da ve telefon panelinde son çökme/donma kayıtları görünür.", "🩺 Recent crash/freeze records show in About and on the phone panel."),
+                    tx("💾 Telefon panelinden ayar yedeği: profiller, PIN'ler, favoriler ve ebeveyn kuralları tek dosyaya indirilip geri yüklenebilir.", "💾 Settings backup from the phone panel: profiles, PINs, favorites and parental rules download as one file and restore."),
+                ),
+            ),
+            Release(
                 "3.1.0",
                 tx("Yön kodu: dışarıdan anlaşılmayan şifre", "Arrow codes: a password nobody can read off the screen"),
                 listOf(

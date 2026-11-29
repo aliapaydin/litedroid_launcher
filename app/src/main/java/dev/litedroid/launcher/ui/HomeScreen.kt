@@ -41,12 +41,16 @@ import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.slideOutVertically
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.border
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxHeight
@@ -105,12 +109,14 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.Constraints
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import dev.litedroid.launcher.LauncherViewModel
@@ -119,6 +125,7 @@ import dev.litedroid.launcher.data.ContentAccess
 import dev.litedroid.launcher.data.LauncherApp
 import dev.litedroid.launcher.data.LauncherSettings
 import dev.litedroid.launcher.data.SaverScene
+import dev.litedroid.launcher.data.TextSize
 import dev.litedroid.launcher.data.SoundLevel
 import dev.litedroid.launcher.data.StoreCatalog
 import dev.litedroid.launcher.data.UiLayout
@@ -241,6 +248,10 @@ private fun HomeContent(vm: LauncherViewModel) {
     var gamePickerOpen by remember { mutableStateOf(false) }
     var textTarget by remember { mutableStateOf<TextTarget?>(null) }
     var restoreSignal by remember { mutableIntStateOf(0) }
+    /** Wi-Fi, telefon ya da Hakkında hızlı panelden mi açıldı: Geri panele döner. */
+    var fromPanel by remember { mutableStateOf(false) }
+    /** Ana ekranda odaklı bir öğe var mı (uygulamadan dönünce odak kaybolduysa geri vermek için). */
+    val homeHasFocus = remember { mutableStateOf(false) }
 
     // Tam ekran sayfalar açıkken ana ekran odak alamaz
     // Yazı penceresi de sayfa sayılır: açıkken ana ekran odağı geri almaya çalışmaz
@@ -302,8 +313,10 @@ private fun HomeContent(vm: LauncherViewModel) {
     }
 
     fun launchApp(app: LauncherApp) {
+        // Açılış sürerken aynı karoya tekrar basmak uygulamayı ikinci kez başlatmaz
+        if (!vm.beginLaunch(app)) return
         vm.recordLaunch(app.packageName)
-        startSafely(app.launchIntent, tx("${app.label} açılamadı", "Couldn't open ${app.label}"))
+        if (!startSafely(app.launchIntent, tx("${app.label} açılamadı", "Couldn't open ${app.label}"))) vm.endLaunch()
     }
 
     fun launchStripItem(item: StripItem) {
@@ -369,6 +382,39 @@ private fun HomeContent(vm: LauncherViewModel) {
         overlayWasOpen = overlayOpen
     }
 
+    // İpucu: uygulamaya uzun basınca açılan menüyü (taşı, gizle, kilitle) çoğu kişi bilmiyor.
+    // Uzun basma menüsü hiç açılmadıysa ana ekran açılışlarında en fazla 3 kez, 8 sn gösterilir.
+    val tipPrefs = remember { context.getSharedPreferences("litedroid_tips", android.content.Context.MODE_PRIVATE) }
+    var showLongPressTip by remember { mutableStateOf(false) }
+    LaunchedEffect(Unit) {
+        val shown = tipPrefs.getInt("longpress_shown", 0)
+        if (tipPrefs.getBoolean("longpress_used", false) || shown >= 3) return@LaunchedEffect
+        // Çocuk profilinde uygulama menüsü kısıtlı (gizle/kilitle yok): ipucu gösterilmez
+        if (dev.litedroid.launcher.data.Profiles.activeProfile?.isChild == true) return@LaunchedEffect
+        delay(4_000)
+        if (vm.screensaverActive) return@LaunchedEffect
+        tipPrefs.edit().putInt("longpress_shown", shown + 1).apply()
+        showLongPressTip = true
+        delay(8_000)
+        showLongPressTip = false
+    }
+    LaunchedEffect(menuFor != null) {
+        if (menuFor != null) {
+            showLongPressTip = false
+            tipPrefs.edit().putBoolean("longpress_used", true).apply()
+        }
+    }
+
+    // Bir uygulamadan dönünce odak hiçbir yerde değilse (uygulama listesi değişti, karo yeniden
+    // oluştu...) en son kalınan karoya döner; iki düzende de
+    LaunchedEffect(vm.resumeCount) {
+        if (vm.resumeCount <= 1) return@LaunchedEffect
+        delay(150)
+        if (!homeHasFocus.value && !overlayOpen) {
+            if (modern) restoreSignal++ else focusTile(focusedPkg)
+        }
+    }
+
     // Arayüz değişince odağı yeni düzene taşı
     LaunchedEffect(modern) {
         delay(120)
@@ -383,6 +429,7 @@ private fun HomeContent(vm: LauncherViewModel) {
         profilesFromSettings = false
         aboutFromSettings = false
         storeFromSettings = false
+        fromPanel = false
         settingsTab.intValue = 0
         profilesOpen = false
         profileGate = false
@@ -493,8 +540,17 @@ private fun HomeContent(vm: LauncherViewModel) {
                 wrappedArchiveOpen = false
                 settingsOpen = true
             }
-            wifiOpen -> wifiOpen = false
-            phoneOpen -> phoneOpen = false
+            // Hızlı panelden açılan ekranlar Geri ile panele döner (ana ekrana değil)
+            wifiOpen -> {
+                wifiOpen = false
+                if (fromPanel) panelOpen = true
+                fromPanel = false
+            }
+            phoneOpen -> {
+                phoneOpen = false
+                if (fromPanel) panelOpen = true
+                fromPanel = false
+            }
             gameOpen != null -> gameOpen = null
             askOpen && vm.voiceState != VoiceListener.State.IDLE -> vm.cancelVoice()
             askOpen -> {
@@ -506,7 +562,9 @@ private fun HomeContent(vm: LauncherViewModel) {
             aboutOpen -> {
                 aboutOpen = false
                 if (aboutFromSettings) settingsOpen = true
+                else if (fromPanel) panelOpen = true
                 aboutFromSettings = false
+                fromPanel = false
             }
             vm.updatedTo != null -> vm.updatedShown()
             vm.updatePrompt != null -> vm.dismissUpdatePrompt()
@@ -563,7 +621,7 @@ private fun HomeContent(vm: LauncherViewModel) {
         label = "hero",
     )
 
-    BoxWithConstraints(Modifier.fillMaxSize()) {
+    BoxWithConstraints(Modifier.fillMaxSize().onFocusChanged { homeHasFocus.value = it.hasFocus }) {
         val heroMax = maxHeight * 0.46f
 
         // ---------- Arka katman: Casual ya da Modern (menü açılınca bir kez bulanıklaşır) ----------
@@ -933,14 +991,17 @@ private fun HomeContent(vm: LauncherViewModel) {
                     },
                     if (childActive) null else QuickAction(tx("Misafir Wi-Fi", "Guest Wi-Fi"), QuickIcons.weather) {
                         panelOpen = false
+                        fromPanel = true
                         wifiOpen = true
                     },
                     if (childActive) null else QuickAction(tx("Telefondan gönder", "Send from phone"), QuickIcons.sound) {
                         panelOpen = false
+                        fromPanel = true
                         phoneOpen = true
                     },
                     QuickAction(tx("Hakkında", "About"), QuickIcons.about) {
                         panelOpen = false
+                        fromPanel = true
                         aboutOpen = true
                     },
                 ),
@@ -1351,13 +1412,24 @@ private fun HomeContent(vm: LauncherViewModel) {
                     wifiOpen = false
                     textTarget = TextTarget.WIFI_SSID
                 },
-                onClose = { wifiOpen = false },
+                onClose = {
+                    wifiOpen = false
+                    if (fromPanel) panelOpen = true
+                    fromPanel = false
+                },
                 modifier = Modifier.align(Alignment.Center),
             )
         }
         if (phoneOpen) {
             Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.55f)))
-            PhoneSendDialog(onClose = { phoneOpen = false }, modifier = Modifier.align(Alignment.Center))
+            PhoneSendDialog(
+                onClose = {
+                    phoneOpen = false
+                    if (fromPanel) panelOpen = true
+                    fromPanel = false
+                },
+                modifier = Modifier.align(Alignment.Center),
+            )
         }
         weatherAlert?.let { WeatherAlertCard(it, Modifier.align(Alignment.BottomEnd)) }
 
@@ -1468,7 +1540,9 @@ private fun HomeContent(vm: LauncherViewModel) {
                 onClose = {
                     aboutOpen = false
                     if (aboutFromSettings) settingsOpen = true
+                    else if (fromPanel) panelOpen = true
                     aboutFromSettings = false
+                    fromPanel = false
                 },
                 contentInfo = when {
                     vm.mediaAccess && vm.usageAccess -> tx("Medya + kullanım açık", "Media + usage on")
@@ -1580,6 +1654,8 @@ private fun HomeContent(vm: LauncherViewModel) {
             )
         }
         WelcomeToast(vm.welcome)
+        LaunchingPill(vm.launching)
+        LongPressTip(visible = showLongPressTip && !overlayOpen && vm.launching == null)
 
         // ---------- Ekran koruyucu (en üstte) ----------
         AnimatedVisibility(
@@ -1657,6 +1733,10 @@ private fun settingsEntries(
     SettingsEntry.Row("wp_motion", tx("Duvar kâğıdı hareketi", "Wallpaper motion"), Icons.Filled.Refresh, if (settings.wallpaperMotion) tx("Açık", "On") else tx("Kapalı", "Off"),
         tx("Arka plandaki renk lekelerinin ve vitrin fonunun yavaşça hareket etmesi.", "Slowly drifts the background color blobs and the showcase art.")) {
         vm.updateSettings { it.copy(wallpaperMotion = !it.wallpaperMotion) }
+    },
+    SettingsEntry.Row("text_size", tx("Yazı boyutu", "Text size"), Icons.Filled.Create, settings.textSize.label,
+        tx("Uzaktan okumak için tüm yazıları büyütür. Çok büyük'te bazı uzun yazılar kısalabilir.", "Makes all text bigger for reading from afar. On Extra large some long texts may be shortened.")) {
+        vm.updateSettings { it.copy(textSize = TextSize.entries.toList().next(it.textSize)) }
     },
     SettingsEntry.Row("columns", tx("Satırdaki uygulama sayısı (Casual)", "Apps per row (Casual)"), Icons.Filled.Menu, "${settings.columns}",
         tx("Karoların boyutunu belirler: 4 büyük, 6 küçük karo.", "Sets tile size: 4 is big, 6 is small.")) {
@@ -2006,3 +2086,69 @@ private fun settingsEntries(
         tx("İlk sürümden bugüne LiteDroid'e gelen tüm yenilikler, sürüm sürüm.", "Everything new in LiteDroid since the first version, release by release.")) { onChangelog() },
     SettingsEntry.Row("about", tx("Hakkında", "About"), Icons.Filled.Info, null, null) { onOpenAbout() },
 )
+
+/**
+ * "Açılıyor" göstergesi: uygulamaya basıldığı an altta belirir, LiteDroid arkaya geçince kaybolur.
+ * Zayıf kutularda açılış birkaç saniye sürdüğünde boşuna ikinci kez basılmasın diye.
+ */
+@Composable
+private fun LaunchingPill(app: LauncherApp?) {
+    var shown by remember { mutableStateOf<LauncherApp?>(null) }
+    if (app != null) shown = app
+    AnimatedVisibility(
+        visible = app != null,
+        enter = fadeIn(tween(120)),
+        exit = fadeOut(tween(200)),
+        modifier = Modifier.fillMaxSize(),
+    ) {
+        val a = shown ?: return@AnimatedVisibility
+        Box(Modifier.fillMaxSize().padding(bottom = 56.dp), contentAlignment = Alignment.BottomCenter) {
+            Row(
+                Modifier
+                    .clip(RoundedCornerShape(50))
+                    .background(Color(0xE6101018))
+                    .border(1.dp, Color.White.copy(alpha = 0.12f), RoundedCornerShape(50))
+                    .padding(start = 10.dp, end = 22.dp, top = 8.dp, bottom = 8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Image(a.icon, contentDescription = null, modifier = Modifier.size(34.dp).clip(RoundedCornerShape(9.dp)))
+                Spacer(Modifier.width(12.dp))
+                androidx.compose.material3.CircularProgressIndicator(
+                    modifier = Modifier.size(16.dp), strokeWidth = 2.dp, color = Color.White.copy(alpha = 0.85f),
+                )
+                Spacer(Modifier.width(10.dp))
+                Text(tx("${a.label} açılıyor…", "Opening ${a.label}…"), color = Color.White, fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
+            }
+        }
+    }
+}
+
+/** Bir kerelik ipucu: uygulamaya uzun basınca açılan menü. */
+@Composable
+private fun LongPressTip(visible: Boolean) {
+    AnimatedVisibility(
+        visible = visible,
+        enter = fadeIn(tween(250)),
+        exit = fadeOut(tween(250)),
+        modifier = Modifier.fillMaxSize(),
+    ) {
+        Box(Modifier.fillMaxSize().padding(bottom = 40.dp), contentAlignment = Alignment.BottomCenter) {
+            Row(
+                Modifier
+                    .clip(RoundedCornerShape(50))
+                    .background(Color(0xE6101018))
+                    .border(1.dp, Color.White.copy(alpha = 0.12f), RoundedCornerShape(50))
+                    .padding(horizontal = 22.dp, vertical = 10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text("💡", fontSize = 18.sp)
+                Spacer(Modifier.width(10.dp))
+                Text(
+                    tx("İpucu: bir uygulamada Tamam'ı basılı tut → taşı, gizle, kilitle, favorilere ekle",
+                        "Tip: hold OK on an app → move, hide, lock, add to favorites"),
+                    color = Color.White.copy(alpha = 0.92f), fontSize = 15.sp,
+                )
+            }
+        }
+    }
+}

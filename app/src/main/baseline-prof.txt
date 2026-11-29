@@ -1,0 +1,5 @@
+# Başlangıç profili: Android bu kodu kurulumdan hemen sonra önceden derler (JIT beklenmez).
+# İlk açılış, ana ekranın ilk çizimi ve ilk kaydırmalar takılmadan olur.
+# Compose ve AndroidX kütüphaneleri kendi profillerini zaten getirir; bu dosya uygulamanın kendi kodu için.
+HSPLdev/litedroid/launcher/**->**(**)**
+Ldev/litedroid/launcher/**;

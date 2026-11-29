@@ -204,20 +204,25 @@ fun AboutDialog(onClose: () -> Unit, contentInfo: String, modifier: Modifier = M
             InfoRow("Android", "${Build.VERSION.RELEASE} (API ${Build.VERSION.SDK_INT})")
             InfoRow(tx("İçerik erişimi", "Content access"), contentInfo)
             Spacer(Modifier.height(12.dp))
-            SectionLabel(tx("ÖZELLİKLER", "FEATURES"))
-            Spacer(Modifier.height(4.dp))
-            FeatureChips(
-                listOf(
-                    tx("Casual ve Modern arayüz", "Casual & Modern layouts"),
-                    tx("Kaldığın yerden devam", "Continue watching"),
-                    tx("Dahili oyunlar", "Built-in games"),
-                    tx("Animasyonlu ekran koruyucu", "Animated screensaver"),
-                    tx("Hava durumu", "Weather"),
-                    tx("Türkçe / English", "Turkish / English"),
-                    tx("Reklamsız", "Ad-free"),
-                    tx("Root gerektirmez", "No root needed"),
-                )
-            )
+            // Son çökme / donma kayıtları: bir sorun olduğunda sebebi burada görünür
+            SectionLabel(tx("SON SORUNLAR", "RECENT ISSUES"))
+            val issues = remember { dev.litedroid.launcher.tools.Diagnostics.issues(context, 4) }
+            if (issues.isEmpty()) {
+                Text(tx("Kayıtlı sorun yok ✓", "No issues recorded ✓"), color = Color(0xFF8FE3A8), fontSize = 13.sp, modifier = Modifier.padding(vertical = 4.dp))
+            } else {
+                issues.forEach { i ->
+                    Row(Modifier.fillMaxWidth().padding(vertical = 3.dp)) {
+                        Text(dev.litedroid.launcher.tools.Diagnostics.formatTime(i.time), color = Color.White.copy(alpha = 0.55f), fontSize = 12.sp, modifier = Modifier.width(92.dp))
+                        Column(Modifier.weight(1f)) {
+                            Text(i.kind, color = Color(0xFFFFB4A0), fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                            if (i.detail.isNotBlank()) {
+                                Text(i.detail.lineSequence().first(), color = Color.White.copy(alpha = 0.6f), fontSize = 10.sp, maxLines = 1,
+                                    overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
+                            }
+                        }
+                    }
+                }
+            }
             Spacer(Modifier.height(12.dp))
             SectionLabel(tx("TEŞEKKÜRLER", "CREDITS"))
             Credit("Plus Jakarta Sans", tx("Yazı tipi · SIL Open Font License", "Typeface · SIL Open Font License"))

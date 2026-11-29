@@ -7,8 +7,15 @@ import android.content.Intent
 import android.content.pm.ApplicationInfo
 import android.content.pm.ResolveInfo
 import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import android.util.Log
+import org.json.JSONObject
+import java.io.File
+import java.util.Locale
+import java.util.concurrent.ConcurrentHashMap
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.luminance
@@ -43,6 +50,8 @@ data class LauncherApp(
     val isUtility: Boolean = false,
     /** Müzik/podcast uygulaması: "izlemeye devam et" listesine girmez. */
     val isAudio: Boolean = false,
+    /** Android'in ham kategori kodu (görsel önbelleğinde saklanır). */
+    val categoryId: Int = ApplicationInfo.CATEGORY_UNDEFINED,
 )
 
 class AppRepository(private val context: Context) {
@@ -52,8 +61,16 @@ class AppRepository(private val context: Context) {
     private val prefs get() = appContext.getSharedPreferences(Profiles.scoped("litedroid"), Context.MODE_PRIVATE)
     private val appContext = context.applicationContext.also { Profiles.load(it) }
 
-    /** Yüklü TV uygulamalarını (ve TV'ye yandan yüklenmiş telefon uygulamalarını) okur. */
-    suspend fun loadApps(): List<LauncherApp> = withContext(Dispatchers.IO) {
+    /**
+     * Yüklü TV uygulamalarını (ve TV'ye yandan yüklenmiş telefon uygulamalarını) okur.
+     *
+     * Görseller pahalıdır (her uygulamanın kendi kaynaklarından çizilir), bu yüzden iki katmanlı önbellek var:
+     * - bellekte: değişmeyen uygulama aynı nesneyle döner, ekran yeniden çizilmez;
+     * - diskte: ikon, banner ve ad dosyada durur, açılışta uygulamaların kaynaklarına hiç dokunulmaz.
+     * Anahtar uygulamanın son güncellenme zamanı ve dildir: uygulama güncellenince kendiliğinden yenilenir.
+     * [changed] verilirse o paket önbellekte olsa da yeniden okunur (ör. bileşeni değişen uygulama).
+     */
+    suspend fun loadApps(changed: Set<String> = emptySet()): List<LauncherApp> = withContext(Dispatchers.IO) {
         val tvIntent = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LEANBACK_LAUNCHER)
         val phoneIntent = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
 
@@ -62,14 +79,69 @@ class AppRepository(private val context: Context) {
         pm.queryIntentActivities(phoneIntent, 0).forEach { byPackage.putIfAbsent(it.activityInfo.packageName, it) }
         byPackage.remove(context.packageName)
 
-        byPackage.values.mapNotNull { runCatching { toApp(it) }.getOrNull() }
+        changed.forEach { memory.remove(it) }
+        val result = byPackage.values.mapNotNull { info ->
+            runCatching { cachedApp(info, force = info.activityInfo.packageName in changed) }
+                .onFailure { Log.w(TAG, "app ${info.activityInfo.packageName}: ${it.message}") }
+                .getOrNull()
+        }
+        // Kaldırılan uygulamaların önbelleği temizlenir
+        val alive = byPackage.keys
+        memory.keys.retainAll(alive)
+        runCatching { cacheDir.listFiles()?.forEach { f -> if (f.name.substringBefore("__") !in alive) f.delete() } }
+        result
     }
+
+    /** Bellekte ya da diskte güncel kopyası olan uygulama oradan, yoksa baştan okunur. */
+    private fun cachedApp(info: ResolveInfo, force: Boolean): LauncherApp? {
+        val pkg = info.activityInfo.packageName
+        val stamp = runCatching { pm.getPackageInfo(pkg, 0).lastUpdateTime }.getOrDefault(0L).toString() + "_" + Locale.getDefault().toLanguageTag()
+        if (!force) memory[pkg]?.let { (s, app) -> if (s == stamp) return app }
+        val app = (if (force) null else fromDisk(info, stamp)) ?: toApp(info)?.also { toDisk(it, stamp) }
+        if (app != null) memory[pkg] = stamp to app
+        return app
+    }
+
+    private val memory = ConcurrentHashMap<String, Pair<String, LauncherApp>>()
+    private val cacheDir: File by lazy { File(appContext.cacheDir, "app_visuals").apply { mkdirs() } }
+
+    private fun cacheFile(pkg: String, kind: String) = File(cacheDir, "${pkg}__$kind")
+
+    private fun fromDisk(info: ResolveInfo, stamp: String): LauncherApp? {
+        val pkg = info.activityInfo.packageName
+        val meta = cacheFile(pkg, "meta.json").takeIf { it.exists() }?.let { runCatching { JSONObject(it.readText()) }.getOrNull() } ?: return null
+        if (meta.optString("stamp") != stamp) return null
+        val icon = BitmapFactory.decodeFile(cacheFile(pkg, "icon.png").path) ?: return null
+        val banner = if (meta.optBoolean("banner")) BitmapFactory.decodeFile(cacheFile(pkg, "banner.png").path) ?: return null else null
+        val intent = launchIntent(pkg) ?: return null
+        return build(
+            pkg, meta.optString("label", pkg), intent, banner, icon,
+            category = meta.optString("category").takeIf { it.isNotEmpty() },
+            isGame = meta.optBoolean("game"),
+            categoryId = meta.optInt("catId", ApplicationInfo.CATEGORY_UNDEFINED),
+        )
+    }
+
+    private fun toDisk(app: LauncherApp, stamp: String) {
+        runCatching {
+            val pkg = app.packageName
+            fun write(kind: String, bmp: ImageBitmap) =
+                cacheFile(pkg, kind).outputStream().use { bmp.asAndroidBitmap().compress(Bitmap.CompressFormat.PNG, 100, it) }
+            write("icon.png", app.icon)
+            app.banner?.let { write("banner.png", it) }
+            val meta = JSONObject().put("stamp", stamp).put("label", app.label).put("banner", app.banner != null)
+                .put("category", app.category ?: "").put("game", app.isGame).put("catId", app.categoryId)
+            cacheFile(pkg, "meta.json").writeText(meta.toString())
+        }.onFailure { Log.w(TAG, "cache write ${app.packageName}: ${it.message}") }
+    }
+
+    private fun launchIntent(pkg: String): Intent? =
+        (pm.getLeanbackLaunchIntentForPackage(pkg) ?: pm.getLaunchIntentForPackage(pkg))
+            ?.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED)
 
     private fun toApp(info: ResolveInfo): LauncherApp? {
         val pkg = info.activityInfo.packageName
-        val intent = (pm.getLeanbackLaunchIntentForPackage(pkg) ?: pm.getLaunchIntentForPackage(pkg))
-            ?.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED)
-            ?: return null
+        val intent = launchIntent(pkg) ?: return null
 
         val bannerDrawable = info.activityInfo.loadBanner(pm)
             ?: runCatching { pm.getApplicationBanner(pkg) }.getOrNull()
@@ -85,6 +157,13 @@ class AppRepository(private val context: Context) {
         val category = if (categoryId != ApplicationInfo.CATEGORY_UNDEFINED) {
             runCatching { ApplicationInfo.getCategoryTitle(context, categoryId)?.toString() }.getOrNull()
         } else null
+        return build(pkg, label, intent, banner, icon, category, isGame, categoryId)
+    }
+
+    private fun build(
+        pkg: String, label: String, intent: Intent, banner: Bitmap?, icon: Bitmap,
+        category: String?, isGame: Boolean, categoryId: Int,
+    ): LauncherApp {
 
         return LauncherApp(
             packageName = pkg,
@@ -99,6 +178,7 @@ class AppRepository(private val context: Context) {
             iconBlur = softIcon(icon).asImageBitmap(),
             isUtility = isUtility(pkg, label, categoryId),
             isAudio = categoryId == ApplicationInfo.CATEGORY_AUDIO || pkg in NowPlayingStore.MUSIC_PACKAGES,
+            categoryId = categoryId,
         )
     }
 
@@ -182,6 +262,8 @@ class AppRepository(private val context: Context) {
     }
 
     companion object {
+        private const val TAG = "LiteDroidApps"
+
         /** Sistem araçları ve ayar uygulamaları: Tüm uygulamalar'da durur, vitrinde/ana satırlarda görünmez. */
         val UTILITY_PACKAGES = setOf(
             "com.google.android.apps.tv.launcherx",
