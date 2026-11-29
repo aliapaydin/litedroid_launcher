@@ -21,7 +21,7 @@ jobs:
     env:
       GH_TOKEN: ${{ github.token }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
 
       - name: Sürüm
         id: ver
@@ -48,7 +48,7 @@ jobs:
           echo "$KS_B64" | base64 -d > "$RUNNER_TEMP/litedroid.keystore"
           echo "LITEDROID_KEYSTORE=$RUNNER_TEMP/litedroid.keystore" >> "$GITHUB_ENV"
 
-      - uses: actions/setup-java@v4
+      - uses: actions/setup-java@v5
         with:
           distribution: temurin
           java-version: "17"
