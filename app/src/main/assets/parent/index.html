@@ -79,6 +79,13 @@
   .device .tv { width: 44px; height: 44px; border-radius: 12px; background: var(--surface2); display: grid; place-items: center; font-size: 22px; flex: none; }
   .device b { display: block; font-size: 15px; }
   .device span { display: block; color: var(--soft); font-size: 12px; line-height: 1.5; }
+  .tools { margin-top: 12px; padding: 14px; border-radius: 20px; background: var(--surface); border: 1px solid var(--line); }
+  .tools .row { margin-top: 10px; }
+  .issue { display: flex; gap: 10px; padding: 6px 0; border-top: 1px solid var(--line); font-size: 12px; }
+  .issue:first-of-type { border-top: 0; }
+  .issue .t { color: var(--soft); flex: none; width: 82px; }
+  .issue b { display: block; font-size: 13px; }
+  .issue span { color: var(--soft); word-break: break-word; }
   .hint { text-align: center; color: var(--muted); font-size: 12px; margin-top: 14px; }
   .center { text-align: center; padding: 50px 10px; }
   .center h1 { font-size: 24px; margin: 10px 0 6px; }
@@ -269,6 +276,42 @@
     }).catch(function () { toast("TV'ye ulaşılamadı"); }).then(function () { busy = false; });
   }
 
+  // Ayar yedeği: TV'deki tüm ayarlar bir JSON dosyası olarak indirilir
+  function saveBackup() {
+    if (busy) return;
+    busy = true;
+    post("/api/backup", { token: token, pin: pin }).then(function (r) {
+      if (handleError(r)) return;
+      var name = "litedroid-yedek-" + ((state.device && state.device.name) || "tv").replace(/[^A-Za-z0-9]+/g, "-") + "-" + new Date().toISOString().slice(0, 10) + ".json";
+      var blob = new Blob([JSON.stringify(r.backup, null, 1)], { type: "application/json" });
+      var a = document.createElement("a");
+      a.href = URL.createObjectURL(blob); a.download = name;
+      document.body.appendChild(a); a.click();
+      setTimeout(function () { URL.revokeObjectURL(a.href); a.remove(); }, 2000);
+      toast("Yedek indirildi ✓");
+    }).catch(function () { toast("TV'ye ulaşılamadı"); }).then(function () { busy = false; });
+  }
+
+  function loadBackup(file) {
+    var reader = new FileReader();
+    reader.onload = function () {
+      var data;
+      try { data = JSON.parse(reader.result); } catch (e) { toast("Dosya okunamadı"); return; }
+      if (!data || data.app !== "LiteDroid") { toast("Bu bir LiteDroid yedeği değil"); return; }
+      var when = data.created ? new Date(data.created).toLocaleDateString("tr-TR") : "";
+      confirmSheet("Yedek yüklensin mi?", "TV'deki profiller ve ayarlar bu yedektekilerle (" + (data.device || "") + (when ? ", " + when : "") + ") değiştirilecek. LiteDroid birkaç saniyeliğine yeniden başlar.", "Yükle", function () {
+        busy = true;
+        post("/api/restore", { token: token, pin: pin, data: data }).then(function (r) {
+          if (r.error === "restore") { toast(r.message || "Yüklenemedi"); return; }
+          if (handleError(r)) return;
+          toast("Yüklendi ✓ TV yeniden başlıyor…");
+          setTimeout(load, 6000);
+        }).catch(function () { toast("TV'ye ulaşılamadı"); }).then(function () { busy = false; });
+      });
+    };
+    reader.readAsText(file);
+  }
+
   function ring(c) {
     var limit = c.limitMin + c.bonusMin;
     var r = 31, len = 2 * Math.PI * r;
@@ -313,6 +356,15 @@
     // Hangi TV'nin paneli
     html += '<div class="device"><div class="tv">📺</div><div><b>' + esc(d.name || "TV") + '</b><span>' + esc(d.model || "") + (d.android ? ' · Android ' + esc(d.android) : '') + '</span>' +
       '<span>LiteDroid ' + esc(d.version || "") + (d.ip ? ' · ' + esc(d.ip) : '') + (d.profiles ? ' · ' + d.profiles + ' profil' : '') + '</span></div></div>';
+    // Son sorunlar + ayar yedeği
+    var issues = d.issues || [];
+    html += '<div class="tools"><div class="lbl" style="margin-top:0">SON SORUNLAR</div>' +
+      (issues.length ? issues.map(function (i) {
+        return '<div class="issue"><div class="t">' + esc(i.time) + '</div><div><b>' + esc(i.kind) + '</b>' + (i.detail ? '<span>' + esc(i.detail) + '</span>' : '') + '</div></div>';
+      }).join("") : '<div style="font-size:13px;color:var(--soft)">Kayıtlı sorun yok ✓</div>') +
+      '<div class="lbl">AYAR YEDEĞİ</div><div style="font-size:12px;color:var(--soft)">Profiller, PIN\'ler, favoriler, ebeveyn kuralları ve tüm ayarlar tek dosyada.</div>' +
+      '<div class="row"><button class="btn" id="bkSave">⬇︎ Yedeği indir</button><button class="btn" id="bkLoad">⬆︎ Yedekten yükle</button></div>' +
+      '<input type="file" id="bkFile" accept=".json,application/json" style="display:none"></div>';
     html += '<div class="hint">Paylaş → Ana Ekrana Ekle ile uygulama gibi açabilirsin. Sadece evdeki Wi-Fi\'da çalışır.</div>';
     app.innerHTML = html;
 
@@ -323,6 +375,10 @@
         act(c, a, { minutes: parseInt(b.getAttribute("data-m") || "0", 10) });
       });
     });
+    var bkSave = document.getElementById("bkSave"), bkLoad = document.getElementById("bkLoad"), bkFile = document.getElementById("bkFile");
+    if (bkSave) bkSave.addEventListener("click", saveBackup);
+    if (bkLoad) bkLoad.addEventListener("click", function () { bkFile.value = ""; bkFile.click(); });
+    if (bkFile) bkFile.addEventListener("change", function () { if (bkFile.files && bkFile.files[0]) loadBackup(bkFile.files[0]); });
     Array.prototype.forEach.call(app.querySelectorAll("details"), function (dt) {
       dt.addEventListener("toggle", function () { openApps[dt.getAttribute("data-k")] = dt.open; });
     });

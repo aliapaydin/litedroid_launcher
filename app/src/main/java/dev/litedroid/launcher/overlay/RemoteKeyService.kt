@@ -142,6 +142,7 @@ class RemoteKeyService : AccessibilityService(), LifecycleOwner, SavedStateRegis
     }
 
     override fun onCreate() {
+        dev.litedroid.launcher.tools.Diagnostics.install(this)
         super.onCreate()
         savedStateController.performRestore(null)
         lifecycleRegistry.currentState = Lifecycle.State.CREATED

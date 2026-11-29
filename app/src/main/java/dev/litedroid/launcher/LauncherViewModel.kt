@@ -555,12 +555,36 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
 
     // ---------------- Uygulamalar ----------------
 
-    fun refresh() {
+    /** Tam yenileme istendi (açılış, profil değişimi): yarıda kesilse bile sonraki yüklemede yayınlanır. */
+    private var fullPublishPending = false
+
+    /** Değişen paketler: arka arkaya gelen paket yayınları tek yüklemede toplanır. */
+    private val pendingChanged = HashSet<String>()
+
+    /**
+     * Uygulama listesini yeniler. Değişmeyen uygulamalar önbellekten gelir; [changedPackage] verilirse
+     * yalnızca o uygulama baştan okunur. Play Store arka planda bir uygulamayı güncellediğinde ana ekran
+     * artık bütün uygulamaları yeniden çizmez.
+     */
+    fun refresh(changedPackage: String? = null) {
+        if (changedPackage != null) synchronized(pendingChanged) { pendingChanged += changedPackage }
+        else fullPublishPending = true
         loadJob?.cancel()
         loadJob = viewModelScope.launch {
-            all = repo.loadApps()
-            installed = all
-            publish()
+            // Toplu güncellemelerde (aynı anda birkaç uygulama) tek seferde yüklensin
+            if (changedPackage != null) delay(600)
+            val changed = synchronized(pendingChanged) { pendingChanged.toSet() }
+            val fresh = repo.loadApps(changed)
+            // Yükleme yarıda kesilirse (yeni bir yayın geldi) değişenler bir sonrakine kalır
+            synchronized(pendingChanged) { pendingChanged.removeAll(changed) }
+            // Paket yayınında liste aynıysa (aynı nesneler) ekranı boşuna yenileme; tam yenilemede
+            // (açılış, profil değişimi) sıra ve gizliler profile göre değişebileceği için her zaman yayınlanır
+            if (fullPublishPending || fresh.size != all.size || fresh.indices.any { fresh[it] !== all[it] }) {
+                all = fresh
+                installed = all
+                publish()
+                fullPublishPending = false
+            }
             loading = false
         }
     }
@@ -679,7 +703,17 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
 
     // ---------------- İçerik ----------------
 
-    fun refreshContent() {
+    private var lastContentRefresh = 0L
+
+    /**
+     * "Devam et", son kullanılanlar ve izin durumları. Ana ekrana her dönüşte çağrılır; art arda gelen
+     * çağrılar (ör. paket yayını + dönüş) 3 sn içinde tek okumaya iner. Sonuç aynıysa ekran yeniden
+     * çizilmez (durumlar eşitlikle karşılaştırılır).
+     */
+    fun refreshContent(force: Boolean = false) {
+        val now = android.os.SystemClock.elapsedRealtime()
+        if (!force && contentJob?.isActive == true && now - lastContentRefresh < 3_000) return
+        lastContentRefresh = now
         contentJob?.cancel()
         contentJob = viewModelScope.launch {
             content = contentRepo.load()
@@ -909,8 +943,43 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
 
     // ---------------- Ekran koruyucu ----------------
 
+    /**
+     * Açılmakta olan uygulama: zayıf kutularda açılış birkaç saniye sürer, bu sırada ekranda "açılıyor"
+     * görünür ve aynı uygulamaya ikinci basış yok sayılır. LiteDroid arkaya geçince ya da 8 sn sonra temizlenir.
+     */
+    var launching by mutableStateOf<LauncherApp?>(null)
+        private set
+    private var launchingAt = 0L
+    private var launchingJob: Job? = null
+
+    /** Aynı uygulama az önce açılmaya başladıysa false: ikinci basış yok sayılır. */
+    fun beginLaunch(app: LauncherApp): Boolean {
+        val now = android.os.SystemClock.elapsedRealtime()
+        if (launching?.packageName == app.packageName && now - launchingAt < 4_000) return false
+        launching = app
+        launchingAt = now
+        launchingJob?.cancel()
+        launchingJob = viewModelScope.launch {
+            delay(8_000)
+            launching = null
+        }
+        return true
+    }
+
+    fun endLaunch() {
+        launchingJob?.cancel()
+        launching = null
+    }
+
+    /** Ana ekran her öne gelişinde artar: odak kaybolduysa son yerine döner. */
+    var resumeCount by mutableIntStateOf(0)
+        private set
+
     fun setResumed(value: Boolean) {
         resumed = value
+        if (value) resumeCount++
+        // Uygulama açıldı (LiteDroid arkaya geçti) ya da geri dönüldü: "açılıyor" kalkar
+        if (launching != null) endLaunch()
         if (value) {
             restartIdleTimer()
             startWeather()
@@ -1016,7 +1085,7 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
         played = emptyList()
         usageRecent = emptyList()
         refresh()
-        refreshContent()
+        refreshContent(force = true)
         ScoresHub.configure(settings)
         ScoreOverlay.sync(app, settings)
     }

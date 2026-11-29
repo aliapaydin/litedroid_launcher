@@ -112,11 +112,14 @@ object ParentServer {
                 if (i <= 0) continue
                 val name = line.substring(0, i).trim()
                 val value = line.substring(i + 1).trim()
-                if (name.equals("content-length", true)) length = value.toIntOrNull()?.coerceIn(0, 8_192) ?: 0
+                // Yedek geri yükleme büyük olabilir (2 MB'a kadar); diğer istekler küçük
+                if (name.equals("content-length", true)) length = value.toIntOrNull()?.coerceIn(0, 2_000_000) ?: 0
                 if (name.equals("user-agent", true)) agent = value
             }
-            val body = if (length > 0) readBytes(input, length).toString(Charsets.UTF_8) else ""
             val path = parts[1].substringBefore('?')
+            if (length > 8_192 && path != "/api/restore") return@runCatching
+            if (path == "/api/restore") sock.soTimeout = 30_000
+            val body = if (length > 0) readBytes(input, length).toString(Charsets.UTF_8) else ""
             val out = sock.getOutputStream()
             if (parts[0] == "GET" && (path == "/" || path == "/index.html")) {
                 val page = runCatching { app.assets.open("parent/index.html").use { it.readBytes() } }.getOrDefault("LiteDroid".toByteArray())
@@ -132,6 +135,8 @@ object ParentServer {
                 "/api/pair" -> pair(o.optString("code"), agent)
                 "/api/state" -> guarded(o) { state() }
                 "/api/action" -> guarded(o) { action(o) }
+                "/api/backup" -> guarded(o) { JSONObject().put("backup", Backup.export(app)) }
+                "/api/restore" -> guarded(o) { restore(o) }
                 else -> JSONObject().put("error", "notfound")
             }
             respond(out, 200, "application/json; charset=utf-8", res.toString().toByteArray(Charsets.UTF_8))
@@ -232,6 +237,21 @@ object ParentServer {
             .put("activeName", active?.name ?: "")
             .put("activeEmoji", active?.emoji ?: "")
             .put("activeKid", active?.isChild == true)
+            .put("issues", Diagnostics.toJson(app, 5))
+    }
+
+    /**
+     * Yedeği yazar ve LiteDroid'i yeniden başlatır: profiller, kurallar ve ayarlar bellekte de tutulduğu için
+     * en temizi süreci kapatmaktır; Android ana ekranı ve kumanda servisini kendisi yeniden açar.
+     */
+    private fun restore(o: JSONObject): JSONObject {
+        val data = o.optJSONObject("data") ?: return JSONObject().put("error", "restore").put("message", "Yedek okunamadı")
+        Backup.restore(app, data)?.let { return JSONObject().put("error", "restore").put("message", it) }
+        Thread {
+            Thread.sleep(1_200)
+            android.os.Process.killProcess(android.os.Process.myPid())
+        }.start()
+        return JSONObject().put("ok", true).put("restarting", true)
     }
 
     private fun action(o: JSONObject): JSONObject {

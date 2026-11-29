@@ -29,7 +29,8 @@ class MainActivity : ComponentActivity() {
     /** Uygulama kurulunca/kaldırılınca listeyi yenile. */
     private val packageReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context, intent: Intent) {
-            viewModel.refresh()
+            // Yalnızca değişen uygulama yeniden okunur
+            viewModel.refresh(intent.data?.schemeSpecificPart)
             viewModel.refreshContent()
         }
     }
@@ -125,17 +126,22 @@ class MainActivity : ComponentActivity() {
     }
 
     private val epgPermission =
-        registerForActivityResult(ActivityResultContracts.RequestPermission()) { viewModel.refreshContent() }
+        registerForActivityResult(ActivityResultContracts.RequestPermission()) { viewModel.refreshContent(force = true) }
 
     override fun onCreate(savedInstanceState: Bundle?) {
+        dev.litedroid.launcher.tools.Diagnostics.install(this)
         super.onCreate(savedInstanceState)
         sounds = SoundFx(this)
         viewModel.onVoiceFallback = { launchSystemVoice() }
         setContent {
             LiteDroidTheme {
+                // Yazı boyutu ayarı: tüm "sp" yazılar birlikte büyür (profil başına)
+                val base = androidx.compose.ui.platform.LocalDensity.current
+                val textScale = viewModel.settings.textSize.scale
                 CompositionLocalProvider(
                     LocalSounds provides sounds,
                     LocalVoiceInput provides { startVoiceInput() },
+                    androidx.compose.ui.platform.LocalDensity provides androidx.compose.ui.unit.Density(base.density, base.fontScale * textScale),
                 ) {
                     HomeScreen(viewModel)
                 }

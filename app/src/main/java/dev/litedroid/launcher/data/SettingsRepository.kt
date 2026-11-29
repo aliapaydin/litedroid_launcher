@@ -23,6 +23,15 @@ enum class SoundLevel(private val tr: String, private val en: String, val volume
     val label: String get() = tx(tr, en)
 }
 
+/** Yazı boyutu: uzaktan okumak için tüm arayüzdeki yazıları büyütür. */
+enum class TextSize(private val tr: String, private val en: String, val scale: Float) {
+    NORMAL("Normal", "Normal", 1f),
+    LARGE("Büyük", "Large", 1.12f),
+    XLARGE("Çok büyük", "Extra large", 1.25f);
+
+    val label: String get() = tx(tr, en)
+}
+
 enum class SaverScene(private val tr: String, private val en: String) {
     MIXED("Karışık", "Mixed"),
     CINEMA("Sinema", "Cinema"),
@@ -142,6 +151,7 @@ data class LauncherSettings(
     val animSpeed: AnimSpeed = AnimSpeed.FAST,
     /** Sürekli arka plan hareketi. Akıcılık için varsayılan kapalı. */
     val wallpaperMotion: Boolean = false,
+    val textSize: TextSize = TextSize.NORMAL,
     val userName: String = "Ali",
     val showGreeting: Boolean = true,
     val soundsEnabled: Boolean = true,
@@ -243,6 +253,7 @@ class SettingsRepository(context: Context, private val forProfile: String? = nul
         columns = src(K_COLUMNS).getInt(K_COLUMNS, 5).coerceIn(4, 6),
         animSpeed = enumOr(src(K_ANIM).getString(K_ANIM, null), AnimSpeed.FAST),
         wallpaperMotion = src(K_WP_MOTION).getBoolean(K_WP_MOTION, false),
+        textSize = runCatching { TextSize.valueOf(src(K_TEXT_SIZE).getString(K_TEXT_SIZE, null) ?: "NORMAL") }.getOrDefault(TextSize.NORMAL),
         userName = Profiles.get(pid)?.name ?: src(K_NAME).getString(K_NAME, null)?.takeIf { it.isNotBlank() } ?: "Ali",
         showGreeting = src(K_GREETING).getBoolean(K_GREETING, true),
         soundsEnabled = src(K_SOUNDS).getBoolean(K_SOUNDS, true),
@@ -305,6 +316,7 @@ class SettingsRepository(context: Context, private val forProfile: String? = nul
         e(K_COLUMNS).putInt(K_COLUMNS, s.columns)
         e(K_ANIM).putString(K_ANIM, s.animSpeed.name)
         e(K_WP_MOTION).putBoolean(K_WP_MOTION, s.wallpaperMotion)
+        e(K_TEXT_SIZE).putString(K_TEXT_SIZE, s.textSize.name)
         e(K_NAME).putString(K_NAME, s.userName)
         e(K_GREETING).putBoolean(K_GREETING, s.showGreeting)
         e(K_SOUNDS).putBoolean(K_SOUNDS, s.soundsEnabled)
@@ -359,7 +371,7 @@ class SettingsRepository(context: Context, private val forProfile: String? = nul
             "saver_minutes", "saver_scene", "favorites", "favorites_initialized", "saver_now_playing", "saver_scores",
             "score_leagues", "leagues_known", "team_leagues", "followed_teams", "floating_scores", "floating_only_live",
             "claude_model", "claude_speak", "claude_web_search", "ai_provider", "gemini_model", "voice_engine", "gemini_voice",
-            "break_minutes",
+            "break_minutes", "text_size",
         )
         const val K_LANGUAGE = "language"
         const val K_LAYOUT = "ui_layout"
@@ -368,6 +380,7 @@ class SettingsRepository(context: Context, private val forProfile: String? = nul
         const val K_COLUMNS = "columns"
         const val K_ANIM = "anim_speed"
         const val K_WP_MOTION = "wallpaper_motion_v2"
+        const val K_TEXT_SIZE = "text_size"
         const val K_NAME = "user_name"
         const val K_GREETING = "show_greeting"
         const val K_SOUNDS = "sounds"
