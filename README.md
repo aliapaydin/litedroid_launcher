@@ -415,6 +415,8 @@ brew install gh && gh auth login      # sadece ilk sefer
 ./tools/release.sh
 ```
 
+Windows'ta (PowerShell): `powershell -ExecutionPolicy Bypass -File .\tools\release.ps1`. Önce Mac'teki `~/.android/debug.keystore` dosyasını `%USERPROFILE%\.android\` içine kopyala.
+
 Betik APK'yı derler, notları `Changelog.kt`'den alır ve GitHub'da `vX.Y.Z` adıyla yayınlar. TV'lerdeki LiteDroid yarım saat içinde görür. APK, TV'lere ilk kurulumu yaptığın bilgisayarda derlenmeli. Android yalnızca aynı anahtarla imzalanmış güncellemeyi kabul eder.
 </details>
 
