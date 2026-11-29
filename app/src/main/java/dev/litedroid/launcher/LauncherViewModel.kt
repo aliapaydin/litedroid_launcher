@@ -94,6 +94,11 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
     private var all: List<LauncherApp> = emptyList()
     private var usageRecent: List<String> = emptyList()
     private var loadJob: Job? = null
+    // init { refresh() } bunları kullanır: init bloğundan ÖNCE tanımlı olmalılar (Kotlin alanları sırayla kurar)
+    /** Tam yenileme istendi (açılış, profil değişimi): yarıda kesilse bile sonraki yüklemede yayınlanır. */
+    private var fullPublishPending = false
+    /** Değişen paketler: arka arkaya gelen paket yayınları tek yüklemede toplanır. */
+    private val pendingChanged = HashSet<String>()
     private var contentJob: Job? = null
     private var idleJob: Job? = null
     private var resumed = false
@@ -554,12 +559,6 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
     fun refreshWeather() = startWeather(force = true)
 
     // ---------------- Uygulamalar ----------------
-
-    /** Tam yenileme istendi (açılış, profil değişimi): yarıda kesilse bile sonraki yüklemede yayınlanır. */
-    private var fullPublishPending = false
-
-    /** Değişen paketler: arka arkaya gelen paket yayınları tek yüklemede toplanır. */
-    private val pendingChanged = HashSet<String>()
 
     /**
      * Uygulama listesini yeniler. Değişmeyen uygulamalar önbellekten gelir; [changedPackage] verilirse
