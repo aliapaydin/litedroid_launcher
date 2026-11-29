@@ -16,6 +16,21 @@ android {
         versionName = "3.1.0"
     }
 
+    // GitHub Actions'ta (Release iş akışı) imza anahtarı secret'tan gelir: LITEDROID_KEYSTORE dosya yoludur.
+    // Bu, Mac'teki ~/.android/debug.keystore'un kendisidir; şifreleri Android'in standart debug değerleri.
+    // Değişken yoksa (kendi bilgisayarında) her zamanki gibi debug anahtarı kullanılır.
+    val ciKeystore = System.getenv("LITEDROID_KEYSTORE")?.let { file(it) }?.takeIf { it.exists() }
+    signingConfigs {
+        if (ciKeystore != null) {
+            create("ci") {
+                storeFile = ciKeystore
+                storePassword = "android"
+                keyAlias = "androiddebugkey"
+                keyPassword = "android"
+            }
+        }
+    }
+
     buildTypes {
         release {
             // R8 küçültme + optimizasyon: Compose'u debug'a göre belirgin şekilde akıcı yapar
@@ -23,7 +38,7 @@ android {
             isShrinkResources = true
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
             // Kişisel kullanım için debug imzasıyla imzala (debug sürümün üstüne kurulabilir)
-            signingConfig = signingConfigs.getByName("debug")
+            signingConfig = signingConfigs.getByName(if (ciKeystore != null) "ci" else "debug")
         }
     }
 

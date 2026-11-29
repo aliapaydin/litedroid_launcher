@@ -408,7 +408,15 @@ adb shell pm enable com.google.android.tungsten.setupwraith
 <details>
 <summary>Yeni sürüm yayınla (geliştirici için)</summary>
 
-`app/build.gradle.kts`'te `versionCode` ve `versionName`'i artır, `Changelog.kt`'ye yeni sürümün notlarını ekle, sonra:
+`app/build.gradle.kts`'te `versionCode` ve `versionName`'i artır, `Changelog.kt`'ye yeni sürümün notlarını ekle. Sonra iki yoldan biri:
+
+**GitHub'dan (bilgisayar gerekmez):** Actions → **Release** → **Run workflow**. Derleme ve yayın GitHub'ın sunucusunda yapılır; APK, `LITEDROID_KEYSTORE_B64` secret'ındaki anahtarla imzalanır ve imzası yayındaki son sürümle karşılaştırılır (farklıysa yayınlanmaz). Secret'ı bir kez kur:
+
+```bash
+base64 -i ~/.android/debug.keystore | gh secret set LITEDROID_KEYSTORE_B64 -R aliapaydin/litedroid_launcher
+```
+
+**Kendi bilgisayarından:**
 
 ```bash
 brew install gh && gh auth login      # sadece ilk sefer
